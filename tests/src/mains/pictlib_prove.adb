@@ -2,6 +2,7 @@
 --  proof/pictlib_proof.gpr. The gnatprove is the one `alr install gnatprove` put under the Alire home, which matches
 --  the pinned toolchain; one on PATH only when there is none. Fails on an unproved check, a severity diagnostic,
 --  or a declared SPARK body that was skipped. Run from anywhere below the pictlib tree.
+with Ada.Directories;
 with Ada.Strings.Unbounded;
 with Ada.Text_IO;
 with Pictlib_Testing.Tools;
@@ -41,24 +42,38 @@ procedure Pictlib_Prove is
          return;
       end if;
       declare
-         --  Standard error is captured with standard output: gnatprove reports unproved checks and skipped bodies
-         --  there. It exits 0 for unproved checks unless asked, so both the status and the text decide.
-         Output : constant String :=
-           Project_Tools.Processes.Command_Output
-             (Alr,
-              Project_Tools.Processes.Arguments
-                ([Arg ("--non-interactive"),
-                  --  Attached: alr 2.1.1 refuses --chdir with its directory as the next argument.
-                  Arg ("--chdir=" & Root), Arg ("exec"),
-                  Arg ("--"),
-                  Arg (Prover), Arg ("-P"),
-                  Arg ("proof/pictlib_proof.gpr"),
-                  Arg ("-u"), Arg (Unit),
-                  Arg ("--checks-as-errors=on")]),
-              Status => Status'Access,
-              Err_To_Out => True);
+         --  GNATprove speed. -j0 uses every core (gnatprove defaults to one). Z3 goes first: it settles the
+         --  nonlinear-arithmetic checks CVC5 can spend thousands of steps on, and CVC5 still follows for the rest;
+         --  Alt-Ergo stays last, where its fast failures cost nothing.
+         Args : Project_Tools.Processes.Argument_Vectors.Vector :=
+           Project_Tools.Processes.Arguments
+             ([Arg ("--non-interactive"),
+               --  Attached: alr 2.1.1 refuses --chdir with its directory as the next argument.
+               Arg ("--chdir=" & Root), Arg ("exec"),
+               Arg ("--"),
+               Arg (Prover), Arg ("-P"),
+               Arg ("proof/pictlib_proof.gpr"),
+               Arg ("-u"), Arg (Unit),
+               Arg ("--checks-as-errors=on"),
+               Arg ("-j0"), Arg ("--prover=z3,cvc5,altergo")]);
       begin
-         Check (Unit, Output, Status);
+         --  --memcached-server=file:<dir> (no server involved) keeps every proved result in the proof project's
+         --  object dir, obj/proof/gnatprove-cache, and reuses it on later runs, so after an edit only the touched
+         --  checks are proved again; CI saves and restores that folder between runs. The path must be absolute and
+         --  the folder must exist. Not on Windows, where gnatprove's file cache is known to crash.
+         if Pictlib_Testing.Tools.Executable_Suffix /= ".exe" then
+            Ada.Directories.Create_Path (Root & "/obj/proof/gnatprove-cache");
+            Args.Append (Arg ("--memcached-server=file:" & Root & "/obj/proof/gnatprove-cache"));
+         end if;
+         declare
+            --  Standard error is captured with standard output: gnatprove reports unproved checks and skipped
+            --  bodies there. It exits 0 for unproved checks unless asked, so both the status and the text decide.
+            Output : constant String :=
+              Project_Tools.Processes.Command_Output
+                (Alr, Args, Status => Status'Access, Err_To_Out => True);
+         begin
+            Check (Unit, Output, Status);
+         end;
       end;
    end Prove;
 

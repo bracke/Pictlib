@@ -54,6 +54,19 @@ jobs:
       - name: Install GNATprove
         run: alr install gnatprove=15.1.0
 
+      - name: Cache GNATprove proof results
+        # pictlib_prove (run by the gate below) passes --memcached-server=file:obj/proof/gnatprove-cache, which
+        # keeps every proved result there. The key changes per commit so each run saves its fresh results;
+        # restore-keys brings back the latest earlier entry, so only the checks a commit touched are proved again.
+        # Not on Windows: pictlib_prove leaves the file cache off there, where gnatprove's cache is known to crash.
+        if: runner.os != 'Windows'
+        uses: actions/cache@v6
+        with:
+          path: pictlib/obj/proof/gnatprove-cache
+          key: ${{ runner.os }}-gnatprove-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-gnatprove-
+
       - name: Library-complete gate without the external readers
         working-directory: pictlib/tests
         shell: bash
